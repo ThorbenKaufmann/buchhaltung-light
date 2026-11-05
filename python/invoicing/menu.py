@@ -2,9 +2,10 @@
 """Small terminal menu over the day-to-day invoicing scripts.
 
 Uses whiptail for the dialogs, less for the reports and a curses list for the
-quotes (hotkeys to accept, expire, reject and reopen); every action goes
-through the existing scripts (quotes.py, scan_overdue.py, po_remaining.py,
-record_payment.py, mail_invoice.py), so the command line keeps working the same way.
+quotes (hotkeys to accept, expire, reject and reopen) and the invoices (hotkey
+for a dunning letter); every action goes through the existing scripts
+(quotes.py, scan_overdue.py, po_remaining.py, record_payment.py,
+mail_invoice.py, render_dunning.py), so the command line keeps working the same way.
 --dir points the menu at another data directory (e.g. a copy for a demo).
 """
 
@@ -19,6 +20,8 @@ import subprocess
 import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
+
+import yaml
 
 import invoice_po
 import quotes
@@ -492,6 +495,158 @@ def time_log():
     curses.wrapper(time_view)
 
 
+INVOICE_HELP = " ↑↓/jk move  m dunning letter  M mail dunning letter  f filter  q back "
+DUNNING_STAGES = {1: "first", 2: "last"}
+
+
+def set_dunning(path, cfg):
+    """Replace (or append) the top-level `dunning:` block of an invoice YAML.
+
+    Edited as text like record_payment.py, so comments elsewhere stay intact;
+    the result is re-parsed and must differ only in `dunning`."""
+    text = path.read_text(encoding="utf-8")
+    lines = text.splitlines()
+    block = ["dunning:"] + ["  " + l for l in yaml.safe_dump(cfg, sort_keys=False,
+                                                              allow_unicode=True).splitlines()]
+    start = next((i for i, l in enumerate(lines) if l.startswith("dunning:")), None)
+    if start is None:
+        while lines and not lines[-1].strip():
+            lines.pop()
+        lines += [""] + block
+    else:
+        end = next((i for i in range(start + 1, len(lines))
+                    if lines[i] and not lines[i][0].isspace() and not lines[i].startswith("#")), len(lines))
+        lines[start:end] = block
+    new_text = "\n".join(lines) + "\n"
+    old, new = yaml.safe_load(text), yaml.safe_load(new_text)
+    if new.get("dunning") != cfg or {k: v for k, v in old.items() if k != "dunning"} != \
+            {k: v for k, v in new.items() if k != "dunning"}:
+        return f"ERROR: editing {path.name} would change more than `dunning`, nothing written"
+    path.write_text(new_text, encoding="utf-8")
+    return ""
+
+
+def dunning_letter(scr, row):
+    if row["open"] <= 0:
+        return f"{row['number']} is paid"
+    if row["days"] <= 0 and not confirm(scr, f"{row['number']} is not due before {row['due_date']}, dun anyway?"):
+        return ""
+    path = DATA_DIR / row["file"]
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    buyer = data.get("buyer", {})
+    country = str(buyer.get("country_code") or buyer.get("country") or "").upper()
+    lang = "de" if country in ("DE", "GERMANY", "DEUTSCHLAND") else "en"
+    cfg = dict(data.get("dunning") or {})
+
+    default = min(int(cfg.get("level") or 0) + 1, 2)
+    while True:
+        value = prompt(scr, f"{row['number']} {row['days']} days overdue - level (1 first, 2 last)", str(default))
+        if value is None:
+            return ""
+        if value in ("1", "2"):
+            level = int(value)
+            break
+        curses.beep()
+    waive = confirm(scr, "Waive default interest and the 40 EUR recovery fee?")
+    note = prompt(scr, "Extra paragraph (optional)", cfg.get("note", ""))
+    if note is None:
+        return ""
+    template = f"templates/dunning_letter_{lang}_{DUNNING_STAGES[level]}.tex.j2"
+    if not confirm(scr, f"Record level {level} and render {Path(template).name}?"):
+        return ""
+
+    cfg.update(level=level, date=date.today().isoformat(), suppress_fees=waive)
+    if note:
+        cfg["note"] = note
+    else:
+        cfg.pop("note", None)
+    error = set_dunning(path, cfg)
+    if error:
+        return error
+    scr.addstr(scr.getmaxyx()[0] - 2, 0, "Rendering (lualatex) ...")
+    scr.clrtoeol()
+    scr.refresh()
+    rc, out = run_script("render_dunning.py", str(path), template, str(output_dir(DATA_DIR)))
+    if rc != 0:
+        show_text(scr, f"ERROR: rendering failed (level {level} is recorded)\n{out}")
+        return f"{row['number']}: rendering failed"
+    message = f"{row['number']}: level {level} recorded, {out.splitlines()[-1].split('/')[-1]}"
+    if confirm(scr, "Open the mail in Thunderbird now?"):
+        message = mail_dunning(scr, row)
+    return message
+
+
+def mail_dunning(scr, row):
+    """Thunderbird compose window with the dunning letter (mail_invoice.py --dunning)."""
+    args = ["mail_invoice.py", row["number"], "--dunning", "--dir", str(DATA_DIR)]
+    rc, out = run_script(*args, "--dry-run")
+    if rc != 0:
+        return out.splitlines()[-1]
+    if not show_text(scr, out, "Open this in Thunderbird? (nothing is sent)"):
+        return ""
+    return run_script(*args)[1].splitlines()[-1]
+
+
+def browse_invoices(scr):
+    init_colors()
+    show_all, pos, message = False, 0, ""
+    while True:
+        today = date.today()
+        with contextlib.redirect_stderr(io.StringIO()):
+            rows = sorted(scan_overdue.collect(DATA_DIR, today), key=lambda r: r["number"], reverse=True)
+        if not show_all:
+            rows = [r for r in rows if r["open"] > 0]
+        pos = max(0, min(pos, len(rows) - 1))
+
+        scr.erase()
+        height, width = scr.getmaxyx()
+        title = f" Invoices ({'all' if show_all else 'open'}) - {today.isoformat()} "
+        scr.addstr(0, 0, title.ljust(width - 1)[:width - 1], curses.color_pair(4) | curses.A_BOLD)
+        header = (f"{'Invoice':<11} {'Buyer':<28} {'Due':<10} {'Days':>5} {'Gross':>11} "
+                  f"{'Open':>11}  Dunning")
+        scr.addstr(1, 0, header[:width - 1], curses.A_UNDERLINE)
+        top = max(0, pos - (height - 6))
+        for i, r in enumerate(rows[top:top + height - 5]):
+            dunning = f"level {r['dunning']}" if r["dunning"] else ""
+            line = (f"{r['number']:<11} {r['buyer'][:28]:<28} {r['due_date'].isoformat():<10} "
+                    f"{r['days']:>5} {r['gross']:>11,.2f} {r['open']:>11,.2f}  {dunning}")
+            if r["open"] <= 0:
+                attr = curses.A_DIM
+            elif r["days"] > 0:
+                attr = curses.color_pair(4)
+            else:
+                attr = curses.color_pair(1)
+            if top + i == pos:
+                attr |= curses.A_REVERSE
+            scr.addstr(2 + i, 0, line[:width - 1].ljust(width - 1), attr)
+        if not rows:
+            scr.addstr(3, 2, "No open invoices (f: show all).")
+        if message:
+            scr.addstr(height - 2, 0, message[:width - 1], curses.A_BOLD)
+        scr.addstr(height - 1, 0, INVOICE_HELP[:width - 1], curses.color_pair(4))
+        scr.refresh()
+
+        key = scr.getch()
+        message = ""
+        if key in (ord("q"), 27):
+            return
+        if key in (curses.KEY_DOWN, ord("j")):
+            pos += 1
+        elif key in (curses.KEY_UP, ord("k")):
+            pos -= 1
+        elif key == ord("f"):
+            show_all = not show_all
+        elif key == ord("m") and rows:
+            message = dunning_letter(scr, rows[pos])
+        elif key == ord("M") and rows:
+            message = mail_dunning(scr, rows[pos])
+
+
+def invoice_list():
+    os.environ.setdefault("ESCDELAY", "25")
+    curses.wrapper(browse_invoices)
+
+
 def record_payment():
     today = date.today()
     with contextlib.redirect_stderr(io.StringIO()):
@@ -558,7 +713,7 @@ def mail_invoice():
 ACTIONS = [
     ("1", "Time log: start/stop, add, edit", time_log),
     ("2", "Quotes & orders: accept, invoice, expire, reject", quote_list),
-    ("3", "Invoices: open items", lambda: page("scan_overdue.py", "--all", "--dir", str(DATA_DIR))),
+    ("3", "Invoices: open items, dunning letters", invoice_list),
     ("4", "Customer POs: budget left", lambda: page("po_remaining.py", "--dir", str(DATA_DIR))),
     ("5", "Record a payment", record_payment),
     ("6", "Mail an invoice (Thunderbird)", mail_invoice),
