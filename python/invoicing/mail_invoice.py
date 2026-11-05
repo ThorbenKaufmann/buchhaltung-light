@@ -7,12 +7,17 @@ picks the identity with that address). Attached are invoice_<n>_x.pdf
 (Factur-X) and, if present, the activity report timesheet_<n>.pdf. The text
 is German for German buyers, English otherwise.
 
+With --dunning the mail carries the dunning letter recorded in the invoice's
+`dunning:` block (invoice_<n>_dunning_letter_<lang>_<first|last>.pdf, see
+render_dunning.py) with the invoice as a copy, and a reminder text instead.
+
 Nothing is sent: Thunderbird only opens the filled-in window, sending stays a
 click of its own.
 
 Examples:
   python3 mail_invoice.py RE20260005 --dry-run
   python3 mail_invoice.py RE20260005
+  python3 mail_invoice.py RE20260004 --dunning --dry-run
 """
 
 import argparse
@@ -26,7 +31,10 @@ from pathlib import Path
 
 import yaml
 
-from scan_overdue import DATA_DIR, gross_total, output_dir, parse_date
+from render_dunning import DUNNING_DAYS
+from scan_overdue import DATA_DIR, gross_total, output_dir, paid_total, parse_date
+
+DUNNING_STAGES = {1: "first", 2: "last"}
 
 TEXT = {
     "en": {
@@ -39,6 +47,13 @@ TEXT = {
         "report": "The activity report with the hours per day ({hours} h) is attached as well.",
         "facturx": "The invoice is a Factur-X e-invoice (PDF with embedded EN 16931 data).",
         "closing": "Best regards",
+        "dunning_subject": {1: "Payment reminder - invoice {number}", 2: "Final reminder - invoice {number}"},
+        "dunning_intro": "our invoice {number}{ref} dated {issue} was due on {due} and is still outstanding.",
+        "dunning_letter": "Please find attached our payment notice together with a copy of the invoice.",
+        "dunning_open": "Outstanding amount: {amount} EUR{fees}",
+        "dunning_fees": " plus default interest and the recovery fee as itemised in the notice",
+        "dunning_deadline": "We kindly ask you to transfer the amount by {deadline}, quoting {number} as reference.",
+        "dunning_crossed": "If you have already arranged the payment, please disregard this message.",
     },
     "de": {
         "subject": "Rechnung {number}",
@@ -51,6 +66,13 @@ TEXT = {
         "report": "Den Leistungsnachweis mit den Stunden je Tag ({hours} h) finden Sie ebenfalls im Anhang.",
         "facturx": "Die Rechnung ist eine E-Rechnung im Format Factur-X (PDF mit eingebetteten Daten nach EN 16931).",
         "closing": "Mit freundlichen Grüßen",
+        "dunning_subject": {1: "Zahlungserinnerung - Rechnung {number}", 2: "Letzte Mahnung - Rechnung {number}"},
+        "dunning_intro": "unsere Rechnung {number}{ref} vom {issue} war am {due} fällig und ist noch offen.",
+        "dunning_letter": "Anbei erhalten Sie unser Mahnschreiben sowie eine Kopie der Rechnung.",
+        "dunning_open": "Offener Betrag: {amount} EUR{fees}",
+        "dunning_fees": " zzgl. Verzugszinsen und Pauschale laut Mahnschreiben",
+        "dunning_deadline": "Bitte überweisen Sie den Betrag bis zum {deadline} unter Angabe von {number}.",
+        "dunning_crossed": "Sollten Sie die Zahlung bereits veranlasst haben, betrachten Sie diese Nachricht bitte als gegenstandslos.",
     },
 }
 
@@ -74,8 +96,18 @@ def day(value, lang):
     return f"{value:%d.%m.%Y}" if lang == "de" else value.isoformat()
 
 
-def compose(number, data_dir):
-    """Build the mail for an invoice. Returns (fields, body, warnings)."""
+def dunning_deadline(data, cfg):
+    """Payment deadline in the letter, same rule as render_dunning.py but from
+    the recorded letter date instead of today."""
+    if cfg.get("extended_due_date"):
+        return parse_date(cfg["extended_due_date"])
+    if "credit_days" in cfg:
+        return parse_date(data["invoice"]["issue_date"]) + timedelta(days=int(cfg["credit_days"]))
+    return parse_date(cfg["date"]) + timedelta(days=DUNNING_DAYS)
+
+
+def compose(number, data_dir, dunning=False):
+    """Build the mail for an invoice (or its dunning letter). Returns (fields, body, warnings)."""
     path = data_dir / f"invoice_{number}.yaml"
     if not path.is_file():
         sys.exit(f"ERROR: invoice not found: {path}")
@@ -103,7 +135,18 @@ def compose(number, data_dir):
     report = out / f"timesheet_{number}.pdf"
     hours = sum((Decimal(str(l["quantity"])) for l in data.get("lines", [])
                  if l.get("unit_code") == "HUR"), Decimal("0"))
-    if report.is_file():
+    if dunning:
+        cfg = data.get("dunning") or {}
+        level = int(cfg.get("level") or 0)
+        if level not in DUNNING_STAGES or not cfg.get("date"):
+            sys.exit(f"ERROR: {path.name} has no recorded dunning letter (dunning: level/date)")
+        letter = out / f"invoice_{number}_dunning_letter_{lang}_{DUNNING_STAGES[level]}.pdf"
+        if not letter.is_file():
+            sys.exit(f"ERROR: {letter.name} not found in {out}, render the dunning letter first")
+        if letter.stat().st_mtime < invoice_pdf.stat().st_mtime:
+            warnings.append(f"WARN: {letter.name} is older than the invoice PDF")
+        attachments.insert(0, letter)
+    elif report.is_file():
         attachments.append(report)
     elif hours:
         warnings.append(f"WARN: no activity report {report.name}, the mail goes without it")
@@ -115,21 +158,33 @@ def compose(number, data_dir):
     project = str(head.get("buyer_reference") or "")
     ref = (t["po"].format(po=po) if po else "") + (t["project"].format(project=project) if project else "")
 
-    subject = t["subject"].format(number=number)
+    subject = (t["dunning_subject"][level] if dunning else t["subject"]).format(number=number)
     if po:
         subject += f" - PO {po}"
     if project:
         subject += f" ({project})"
 
-    lines = [greeting, "", t["intro"].format(number=number, ref=ref), ""]
-    period = head.get("service_period") or {}
-    if period.get("start") and period.get("end"):
-        lines.append(t["period"].format(start=day(parse_date(period["start"]), lang),
-                                        end=day(parse_date(period["end"]), lang)))
-    lines += [t["amount"].format(amount=amount(gross_total(data), lang), due=day(due, lang)), ""]
-    if report in attachments:
-        lines += [t["report"].format(hours=amount(hours, lang)), ""]
-    lines += [t["facturx"], "", t["closing"]]
+    if dunning:
+        open_amount = gross_total(data) - paid_total(data)
+        if open_amount <= 0:
+            warnings.append(f"WARN: {number} is fully paid")
+        fees = "" if cfg.get("suppress_fees") else t["dunning_fees"]
+        lines = [greeting, "",
+                 t["dunning_intro"].format(number=number, ref=ref, issue=day(issue, lang), due=day(due, lang)),
+                 t["dunning_letter"], "",
+                 t["dunning_open"].format(amount=amount(open_amount, lang), fees=fees),
+                 t["dunning_deadline"].format(deadline=day(dunning_deadline(data, cfg), lang), number=number), "",
+                 t["dunning_crossed"], "", t["closing"]]
+    else:
+        lines = [greeting, "", t["intro"].format(number=number, ref=ref), ""]
+        period = head.get("service_period") or {}
+        if period.get("start") and period.get("end"):
+            lines.append(t["period"].format(start=day(parse_date(period["start"]), lang),
+                                            end=day(parse_date(period["end"]), lang)))
+        lines += [t["amount"].format(amount=amount(gross_total(data), lang), due=day(due, lang)), ""]
+        if report in attachments:
+            lines += [t["report"].format(hours=amount(hours, lang)), ""]
+        lines += [t["facturx"], "", t["closing"]]
     lines += [n for n in ((seller.get("contact") or {}).get("person_name"), seller.get("name")) if n]
 
     fields = {
@@ -169,11 +224,12 @@ def main():
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     ap.add_argument("invoice", help="invoice number, e.g. RE20260005")
+    ap.add_argument("--dunning", action="store_true", help="mail the recorded dunning letter instead")
     ap.add_argument("--dry-run", action="store_true", help="show the mail, don't open Thunderbird")
     ap.add_argument("--dir", default=str(DATA_DIR), help="data directory")
     args = ap.parse_args()
 
-    fields, body, warnings = compose(args.invoice, Path(args.dir))
+    fields, body, warnings = compose(args.invoice, Path(args.dir), args.dunning)
     print(summary(fields, body, warnings))
     if args.dry_run:
         return
