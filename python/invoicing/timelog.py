@@ -10,12 +10,18 @@ Entries live in data/time/YYYY-MM.tsv, one work block per line, tab separated:
 work, `invoice` is reserved for the invoice number the block was billed on.
 The files can be edited by hand; the script only appends lines or fills in
 an end time, so comments and order survive. Operator codes are resolved via
-data/time/operators.yaml (code: full name).
+data/time/operators.yaml (code: full name); unknown codes are refused. The
+default operator is taken from $TIMELOG_OP (fallback TK), --op overrides it.
 
 Raw timestamps are kept; rounding happens only in reports: every block is
 rounded up to --step minutes (default 15), but never past the start of the
 operator's next block, so a seamless task switch is not billed twice while
 the preparation time in a gap is.
+
+Travel time is logged like work, with a task starting with "Travel time" (or
+"Reisezeit"), e.g. "Travel time: to the EMC lab in Offenbach". It is charged
+at 50 % of the hourly rate (TRAVEL_FACTOR): it counts half on the hourly PO
+line, and the activity report shows the real hours next to the task.
 
 Examples:
   python3 timelog.py start "CAN driver bring-up" --po 5000225603
@@ -28,6 +34,7 @@ Examples:
 
 import argparse
 import math
+import os
 import shutil
 import sys
 import tempfile
@@ -47,9 +54,11 @@ ROOT = HERE.parents[1]
 # set by main() from --dir
 DIRS = {"data": DATA_DIR, "time": DATA_DIR / "time"}
 HEADER = "# date\tstart\tend\top\tpo\ttask\tinvoice"
-DEFAULT_OP = "TK"
+DEFAULT_OP = os.environ.get("TIMELOG_OP", "").strip() or "TK"
 DEFAULT_STEP = 15
 INTERNAL = "-"
+TRAVEL_PREFIXES = ("travel time", "reisezeit")
+TRAVEL_FACTOR = Decimal("0.5")  # travel time is charged at 50 % of the hourly rate
 
 
 @dataclass
@@ -110,6 +119,15 @@ def load_entries(time_dir=None):
 def operators(time_dir=None):
     path = (time_dir or DIRS["time"]) / "operators.yaml"
     return (load_yaml(path) or {}) if path.is_file() else {}
+
+
+def checked_ops(ops, time_dir=None):
+    """Refuse operator codes missing in operators.yaml (no file: everything goes)."""
+    names = operators(time_dir)
+    unknown = sorted({op for op in ops if op not in names})
+    if names and unknown:
+        sys.exit(f"ERROR: unknown operator {', '.join(unknown)} (known: {', '.join(names)}), "
+                 f"add it to operators.yaml or set TIMELOG_OP / --op")
 
 
 def append(entry, time_dir=None):
@@ -180,6 +198,24 @@ def billed_minutes(entries, step=DEFAULT_STEP):
     return result
 
 
+def is_travel(entry):
+    return entry.task.lower().startswith(TRAVEL_PREFIXES)
+
+
+def charged_minutes(entry, rounded):
+    """Minutes charged for an entry: 0 when internal, travel time at TRAVEL_FACTOR."""
+    if entry.po == INTERNAL:
+        return Decimal(0)
+    minutes = Decimal(rounded.get(id(entry), 0))
+    return minutes * TRAVEL_FACTOR if is_travel(entry) else minutes
+
+
+def fmt_minutes(minutes):
+    """Minutes for the tables: whole numbers without decimals, halves with one."""
+    minutes = Decimal(minutes)
+    return f"{minutes:.0f}" if minutes == minutes.to_integral_value() else f"{minutes:.1f}"
+
+
 def hours(minutes):
     return (Decimal(minutes) / 60).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
@@ -227,6 +263,7 @@ def parse_span(span):
 
 def start_timer(task, po=None, op=DEFAULT_OP, force=False):
     """Start a timer, stopping the operator's running one. Returns a message."""
+    checked_ops([op])
     entries = load_entries()
     now = datetime.now().replace(second=0, microsecond=0)
     po = po or last_po(entries, op)
@@ -250,6 +287,7 @@ def start_timer(task, po=None, op=DEFAULT_OP, force=False):
 
 
 def stop_timer(op=DEFAULT_OP, at=None):
+    checked_ops([op])
     current = running(load_entries(), op)
     if current is None:
         sys.exit(f"ERROR: no timer running for {op}")
@@ -261,6 +299,7 @@ def stop_timer(op=DEFAULT_OP, at=None):
 
 
 def add_entry(day, start, end, task, po, op=DEFAULT_OP, force=False):
+    checked_ops([op])
     entry = Entry(day, start, end, op, checked_po(po, force), task)
     checked_overlaps(load_entries(), entry, force)
     append(entry)
@@ -304,7 +343,8 @@ def billable_hours(po_number, first, last, step=DEFAULT_STEP, time_dir=None):
     entries = load_entries(time_dir)
     rounded = billed_minutes(entries, step)
     rows = unbilled(po_number, first, last, entries)
-    return hours(sum(rounded[id(e)] for e in rows)), rows
+    checked_ops([e.op for e in rows], time_dir)
+    return hours(sum(charged_minutes(e, rounded) for e in rows)), rows
 
 
 def mark_invoiced(rows, number):
@@ -351,23 +391,25 @@ def cmd_list(args):
     total_raw = total_bill = 0
     for i, e in enumerate(rows):
         raw = e.minutes if e.minutes is not None else 0
-        bill = rounded.get(id(e), 0) if e.po != INTERNAL else 0
+        bill = charged_minutes(e, rounded)
         end = e.end.strftime("%H:%M") if e.end else "..."
+        travel = f"  (travel, {TRAVEL_FACTOR:.0%})" if is_travel(e) and e.po != INTERNAL else ""
         print(f"{e.day.isoformat():<10} {e.start:%H:%M} {end:<5} {e.op:<3} {e.po:<11} "
-              f"{raw:>5} {bill:>5}  {e.task}{'  [' + e.invoice + ']' if e.invoice else ''}")
+              f"{raw:>5} {fmt_minutes(bill):>5}  {e.task}{travel}"
+              f"{'  [' + e.invoice + ']' if e.invoice else ''}")
         day_raw, day_bill = day_raw + raw, day_bill + bill
         nxt = rows[i + 1] if i + 1 < len(rows) else None
         if nxt and nxt.day == e.day and nxt.op == e.op and e.end and nxt.start > e.end:
             gap = (datetime.combine(e.day, nxt.start) - datetime.combine(e.day, e.end)).seconds // 60
             print(f"{'':<10} {'':<5} {'':<5} {'':<3} {'':<11} {'':>5} {'':>5}  (gap {gap} min)")
         if not nxt or nxt.day != e.day:
-            print(f"{'':<10} {'':<17} {'day':<11} {day_raw:>5} {day_bill:>5}  "
+            print(f"{'':<10} {'':<17} {'day':<11} {day_raw:>5} {fmt_minutes(day_bill):>5}  "
                   f"= {hours(day_raw)} h worked, {hours(day_bill)} h billable")
             total_raw, total_bill = total_raw + day_raw, total_bill + day_bill
             day_raw = day_bill = 0
     print("-" * 100)
     print(f"{first} .. {last}: {hours(total_raw)} h worked, {hours(total_bill)} h billable "
-          f"(rounded up to {args.step} min per block)")
+          f"(rounded up to {args.step} min per block, travel time at {TRAVEL_FACTOR:.0%})")
 
 
 # -----------------------------
@@ -379,12 +421,18 @@ TEXT = {
            "po": "Purchase order", "pi": "Order confirmation", "period": "Service period",
            "invoice": "Invoice", "operator": "Operator", "total": "Total",
            "date": "Date", "tasks": "Activities", "hours": "Hours", "section": "Activities by day",
-           "note": "Hours in decimal (industrial) hours."},
+           "note": "Hours in decimal (industrial) hours.",
+           "travel": "travel time, charged at {pct}",
+           "travel_note": "Travel time is charged at {pct} of the hourly rate; "
+                          "the hours column shows the charged hours."},
     "de": {"title": "Leistungsnachweis", "customer": "Kunde", "project": "Projekt",
            "po": "Bestellung", "pi": "Auftragsbestätigung", "period": "Leistungszeitraum",
            "invoice": "Rechnung", "operator": "Bearbeiter", "total": "Summe",
            "date": "Datum", "tasks": "Tätigkeiten", "hours": "Stunden", "section": "Tätigkeiten je Tag",
-           "note": "Angaben in Industriestunden (dezimal)."},
+           "note": "Angaben in Industriestunden (dezimal).",
+           "travel": "Reisezeit, berechnet zu {pct}",
+           "travel_note": "Reisezeiten werden mit {pct} des Stundensatzes berechnet; "
+                          "die Spalte Stunden enthält die berechneten Stunden."},
 }
 
 
@@ -397,7 +445,10 @@ def latex(s):
 
 
 def report_data(po_number, first, last, step, time_dir=None, invoice=None):
-    """{operator: [(day, [tasks], minutes)]} for billable entries of one PO and period."""
+    """{operator: [(day, [(task, travel minutes)], charged minutes)]} for one PO and period.
+
+    travel minutes are the rounded real minutes of a travel task, None for work.
+    """
     entries = load_entries(time_dir)
     rounded = billed_minutes(entries, step)
     days = {}
@@ -408,11 +459,15 @@ def report_data(po_number, first, last, step, time_dir=None, invoice=None):
             continue  # billed on another invoice
         if e.end is None:
             sys.exit(f"ERROR: timer still running on {e.day} {e.start:%H:%M} ({e.task}), stop it first")
-        tasks, minutes = days.setdefault(e.op, {}).setdefault(e.day, ([], [0]))
-        if e.task not in tasks:
-            tasks.append(e.task)
-        minutes[0] += rounded[id(e)]
-    return {op: [(d, t, m[0]) for d, (t, m) in sorted(by_day.items())] for op, by_day in sorted(days.items())}
+        tasks, minutes = days.setdefault(e.op, {}).setdefault(e.day, ({}, [Decimal(0)]))
+        if is_travel(e):
+            tasks[e.task] = (tasks.get(e.task) or 0) + rounded[id(e)]
+        else:
+            tasks.setdefault(e.task, None)
+        minutes[0] += charged_minutes(e, rounded)
+    checked_ops(days, time_dir)
+    return {op: [(d, list(t.items()), m[0]) for d, (t, m) in sorted(by_day.items())]
+            for op, by_day in sorted(days.items())}
 
 
 def build_report(po_key, first, last, invoice=None, step=DEFAULT_STEP, draft=False, out_dir=HERE):
@@ -440,6 +495,14 @@ def build_report(po_key, first, last, invoice=None, step=DEFAULT_STEP, draft=Fal
         return f"{d:%d.%m.%Y}" if lang == "de" else d.isoformat()
 
     names = operators()
+    pct = f"{TRAVEL_FACTOR * 100:.0f}\\,\\%"
+    any_travel = False
+
+    def task_str(task, travel):
+        if travel is None:
+            return latex(task)
+        return f"{latex(task)} ({num(hours(travel))} h {t['travel'].format(pct=pct)})"
+
     total = sum(m for days in data.values() for _, _, m in days)
     period = f"{day_str(first)} -- {day_str(last)}"
 
@@ -449,7 +512,8 @@ def build_report(po_key, first, last, invoice=None, step=DEFAULT_STEP, draft=Fal
             md += [f"## {latex(names.get(op, op))} {{.unnumbered}}", ""]
         rows = []
         for d, tasks, minutes in days:
-            items = "\\newline ".join(f"\\textbullet~{latex(task)}" for task in tasks)
+            items = "\\newline ".join(f"\\textbullet~{task_str(task, travel)}" for task, travel in tasks)
+            any_travel = any_travel or any(travel is not None for _, travel in tasks)
             rows.append(f"{day_str(d)} & {items} & {num(hours(minutes))} \\\\")
         subtotal = sum(m for _, _, m in days)
         md += [
@@ -465,7 +529,8 @@ def build_report(po_key, first, last, invoice=None, step=DEFAULT_STEP, draft=Fal
             "\\end{longtable}",
             "",
         ]
-    md += [f"\\textcolor{{graytext}}{{\\small {t['note']}}}", ""]
+    note = t["note"] + (" " + t["travel_note"].format(pct=pct) if any_travel else "")
+    md += [f"\\textcolor{{graytext}}{{\\small {note}}}", ""]
 
     stem = f"timesheet_{invoice}" if invoice else f"timesheet_{po_number}_{first:%Y%m%d}_{last:%Y%m%d}"
     # build in a scratch directory; it is only left behind when LaTeX fails
@@ -530,7 +595,7 @@ def main():
     st = sub.add_parser("start", help="start a timer (stops a running one)")
     st.add_argument("task")
     st.add_argument("--po", help="customer PO / PI / AN, '-' for internal; default the last one used")
-    st.add_argument("--op", default=DEFAULT_OP, help=f"operator code (default {DEFAULT_OP})")
+    st.add_argument("--op", default=DEFAULT_OP, help=f"operator code (default $TIMELOG_OP or TK, now {DEFAULT_OP})")
     st.add_argument("--force", action="store_true", help="accept an unknown PO")
     st.set_defaults(func=cmd_start)
 

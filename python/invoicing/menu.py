@@ -415,10 +415,10 @@ def time_view(scr):
                 raw = int((now - datetime.combine(e.day, e.start)).total_seconds() // 60) if e.day == now.date() else 0
             else:
                 raw = e.minutes
-            bill = rounded.get(id(e), 0) if e.po != timelog.INTERNAL else 0
+            bill = timelog.charged_minutes(e, rounded)
             worked, billable = worked + raw, billable + bill
             end = e.end.strftime("%H:%M") if e.end else "..."
-            line = (f"{e.start:%H:%M} {end:<5} {e.op:<3} {e.po:<11} {raw:>4} {bill:>4}  "
+            line = (f"{e.start:%H:%M} {end:<5} {e.op:<3} {e.po:<11} {raw:>4} {timelog.fmt_minutes(bill):>4}  "
                     f"{e.task[:50]:<50} {e.invoice}")
             if e.end is None:
                 attr = curses.color_pair(3) | curses.A_BOLD

@@ -159,6 +159,11 @@ operator's next block, so seamless task switches are not billed twice. The
 activity report uses the company report layout (`config/latex/firmenbericht`,
 via `python/reporting/firmenlayout.py`), German for German buyers, English
 otherwise; operator codes resolve via `data/time/operators.yaml`.
+Travel time is logged like work, with a task starting with `Travel time`
+(or `Reisezeit`), e.g. `Travel time: to the EMC lab in Offenbach`; it is
+charged at 50 % of the hourly rate (`TRAVEL_FACTOR` in `timelog.py`), i.e. it
+counts half on the hourly PO line, and the activity report shows the real
+travel hours next to the task.
 `invoice_po.py --from-timelog` (and `i` in the menu, which pre-fills the
 hours) bills the not yet invoiced entries of the period and writes the
 invoice number into them, so a block can't be billed twice.
