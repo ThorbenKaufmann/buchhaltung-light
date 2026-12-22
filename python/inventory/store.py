@@ -17,7 +17,8 @@ INV_RE = re.compile(r"^INV\d{4}$")
 
 FIELDS = ("name", "category", "manufacturer", "model", "serial_no", "location",
           "origin", "acquisition_date", "acquisition_value", "transfer_date",
-          "transfer_value", "voucher_id", "depreciation_id", "note")
+          "transfer_value", "valuation_basis", "seller_book_value",
+          "voucher_id", "depreciation_id", "note")
 
 ORIGINS = {"purchase": "Kauf UG", "private": "Privatbestand",
            "sole_prop": "Einzelunternehmen"}
@@ -90,7 +91,7 @@ def list_items(include_disposed: bool = False, search: str | None = None,
         args.append(unseen_since)
     if search:
         sql += (" AND concat_ws(' ', inv_no, name, category, manufacturer, model,"
-                " serial_no, location, note) ILIKE %s")
+                " serial_no, location, note, valuation_basis) ILIKE %s")
         args.append(f"%{search}%")
     sql += " ORDER BY inv_no"
     with _cursor() as cur:

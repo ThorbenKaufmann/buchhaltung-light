@@ -32,7 +32,8 @@ FIELD_LABELS = {
     "manufacturer": "Hersteller", "model": "Modell", "serial_no": "Seriennr.",
     "location": "Standort", "origin": "Herkunft", "acquisition_date": "Anschaffung",
     "acquisition_value": "AK netto", "transfer_date": "Übertragung",
-    "transfer_value": "Zeitwert", "voucher_id": "Beleg-ID", "depreciation_id": "AfA-ID",
+    "transfer_value": "Kaufpreis netto", "valuation_basis": "Preisermittlung",
+    "seller_book_value": "Restbuchwert EU", "voucher_id": "Beleg-ID", "depreciation_id": "AfA-ID",
     "status": "Status", "disposal_date": "Abgang am", "disposal_reason": "Abgangsgrund",
     "last_seen": "Zuletzt gesehen", "label_printed_at": "Etikett gedruckt",
     "note": "Notiz", "created_at": "Angelegt", "updated_at": "Geändert",
@@ -57,7 +58,12 @@ def item_args(p):
     p.add_argument("--acq-date", dest="acquisition_date", type=date.fromisoformat)
     p.add_argument("--acq-value", dest="acquisition_value", type=Decimal)
     p.add_argument("--transfer-date", dest="transfer_date", type=date.fromisoformat)
-    p.add_argument("--transfer-value", dest="transfer_value", type=Decimal)
+    p.add_argument("--transfer-value", dest="transfer_value", type=Decimal,
+                   help="Kaufpreis netto bei Verkauf an die UG")
+    p.add_argument("--valuation", dest="valuation_basis",
+                   help="wie der Kaufpreis ermittelt wurde (Vergleichspreise, Links)")
+    p.add_argument("--book-value", dest="seller_book_value", type=Decimal,
+                   help="Restbuchwert im Einzelunternehmen")
     p.add_argument("--voucher", dest="voucher_id", type=int)
     p.add_argument("--note")
 
@@ -108,7 +114,7 @@ def cmd_show(args):
         raise InventoryError(f"{store.normalize(args.inv_no)} nicht erfasst"
                              + (" (Nummer vergeben, Etikett aus Serie)" if reserved else ""))
     item["origin"] = store.ORIGINS[item["origin"]]
-    for k in ("acquisition_value", "transfer_value"):
+    for k in ("acquisition_value", "transfer_value", "seller_book_value"):
         item[k] = euro(item[k]) or None
     rows = [(FIELD_LABELS.get(k, k), v) for k, v in item.items()
             if k != "id" and v not in (None, "")]
@@ -122,7 +128,7 @@ def cmd_list(args):
              euro(i["transfer_value"]), i["status"], i["last_seen"] or "")
             for i in items]
     print(tabulate(rows, headers=["Nr.", "Bezeichnung", "Kategorie", "Standort", "Herkunft",
-                                  "AK netto", "Zeitwert", "Status", "Gesehen"],
+                                  "AK netto", "Kaufpreis", "Status", "Gesehen"],
                    colalign=("left",) * 5 + ("right", "right", "left", "left"),
                    disable_numparse=True))
     print(f"\n{len(items)} Einträge")

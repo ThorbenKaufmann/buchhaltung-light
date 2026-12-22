@@ -34,7 +34,7 @@ from store import InventoryError
 app = Flask(__name__)
 app.secret_key = os.urandom(24)
 
-MONEY_FIELDS = ("acquisition_value", "transfer_value")
+MONEY_FIELDS = ("acquisition_value", "transfer_value", "seller_book_value")
 DATE_FIELDS = ("acquisition_date", "transfer_date")
 INT_FIELDS = ("voucher_id", "depreciation_id")
 STATUS = {"active": "aktiv", "disposed": "Abgang"}
@@ -257,8 +257,10 @@ def filtered_items():
 def item_list():
     items = filtered_items()
     total = sum((i["acquisition_value"] or 0) for i in items if i["origin"] == "purchase")
+    total_transfer = sum((i["transfer_value"] or 0) for i in items if i["origin"] != "purchase")
     return render_template("list.html", items=items, origins=store.ORIGINS,
-                           status=STATUS, total=total, args=request.args)
+                           status=STATUS, total=total, total_transfer=total_transfer,
+                           args=request.args)
 
 
 @app.route("/list.csv")

@@ -31,11 +31,18 @@
   <label>AK netto (€)
     <input name="acquisition_value" value="{{ item.acquisition_value|euro }}" inputmode="decimal">
   </label>
-  <label class="transfer">Übertragung am
+  <label class="transfer">Verkauf an UG am
     <input type="date" name="transfer_date" value="{{ item.transfer_date or '' }}">
   </label>
-  <label class="transfer">Zeitwert bei Übertragung (€)
+  <label class="transfer">Kaufpreis netto (€)
     <input name="transfer_value" value="{{ item.transfer_value|euro }}" inputmode="decimal">
+  </label>
+  <label class="transfer sole-prop">Restbuchwert EU (€)
+    <input name="seller_book_value" value="{{ item.seller_book_value|euro }}" inputmode="decimal">
+  </label>
+  <label class="transfer wide">Preisermittlung
+    <textarea name="valuation_basis" rows="3"
+      placeholder="z. B. Neupreis 2026 lt. Hersteller 612 €; Gebrauchthändler (geliefert) 380–420 €, Links; Zustand neuwertig">{{ item.valuation_basis or '' }}</textarea>
   </label>
   <label>Beleg-ID
     <input name="voucher_id" value="{{ item.voucher_id or '' }}" inputmode="numeric">
@@ -53,8 +60,12 @@
   // Transfer fields only matter for items from private property or the sole proprietorship.
   (function () {
     const origin = document.getElementById("origin");
-    const toggle = () => document.querySelectorAll(".transfer").forEach(
-      el => el.hidden = origin.value === "purchase");
+    const toggle = () => {
+      document.querySelectorAll(".transfer").forEach(
+        el => el.hidden = origin.value === "purchase");
+      document.querySelectorAll(".sole-prop").forEach(
+        el => el.hidden = origin.value !== "sole_prop");
+    };
     origin.addEventListener("change", toggle);
     toggle();
   })();

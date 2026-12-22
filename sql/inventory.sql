@@ -29,10 +29,14 @@ CREATE TABLE IF NOT EXISTS inventory_items (
     acquisition_date  DATE,
     acquisition_value NUMERIC(12,2),
 
-    -- transfer into the UG: date and fair value (Zeitwert/Teilwert);
-    -- how it is booked (sale vs. contribution) is decided separately
+    -- transfer into the UG by sale: date and purchase price (net), which
+    -- must be at arm's length; valuation_basis documents how it was found
+    -- (replacement cost, dealer prices for used items, comparisons, links)
     transfer_date     DATE,
     transfer_value    NUMERIC(12,2),
+    valuation_basis   TEXT,
+    -- remaining book value in the sole proprietorship (seller side)
+    seller_book_value NUMERIC(12,2),
 
     voucher_id        INTEGER REFERENCES vouchers(id),
     depreciation_id   INTEGER REFERENCES depreciations(id),
@@ -53,3 +57,7 @@ CREATE TABLE IF NOT EXISTS inventory_items (
 
 CREATE INDEX IF NOT EXISTS inventory_items_status_idx   ON inventory_items (status);
 CREATE INDEX IF NOT EXISTS inventory_items_voucher_idx  ON inventory_items (voucher_id);
+
+-- 2026-12-22: valuation fields for sales into the UG (existing databases)
+ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS valuation_basis   TEXT;
+ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS seller_book_value NUMERIC(12,2);

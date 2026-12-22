@@ -12,7 +12,7 @@
 <table class="items">
   <thead>
     <tr><th>Nr.</th><th>Bezeichnung</th><th>Kategorie</th><th>Standort</th><th>Herkunft</th>
-        <th class="num">AK netto</th><th class="num">Zeitwert</th><th>Gesehen</th><th>Status</th></tr>
+        <th class="num">AK netto</th><th class="num">Kaufpreis</th><th>Gesehen</th><th>Status</th></tr>
   </thead>
   <tbody>
     {% for i in items %}
@@ -32,8 +32,8 @@
     {% endfor %}
   </tbody>
   <tfoot>
-    <tr><td colspan="5">{{ items|length }} Einträge · Summe AK der UG-Käufe</td>
-        <td class="num">{{ total|euro }}</td><td colspan="3"></td></tr>
+    <tr><td colspan="5">{{ items|length }} Einträge · Summen (AK der UG-Käufe / Kaufpreise Übertragung)</td>
+        <td class="num">{{ total|euro }}</td><td class="num">{{ total_transfer|euro }}</td><td colspan="2"></td></tr>
   </tfoot>
 </table>
 {% endblock %}
