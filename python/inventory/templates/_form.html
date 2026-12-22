@@ -1,0 +1,61 @@
+{# Item fields, shared by "new" and the edit form on the item page. #}
+<div class="grid">
+  <label class="wide">Bezeichnung *
+    <input name="name" value="{{ item.name or '' }}" required>
+  </label>
+  <label>Kategorie
+    <input name="category" value="{{ item.category or '' }}" list="categories">
+  </label>
+  <label>Standort
+    <input name="location" value="{{ item.location or '' }}" list="locations">
+  </label>
+  <label>Hersteller
+    <input name="manufacturer" value="{{ item.manufacturer or '' }}">
+  </label>
+  <label>Modell
+    <input name="model" value="{{ item.model or '' }}">
+  </label>
+  <label>Seriennummer
+    <input name="serial_no" value="{{ item.serial_no or '' }}" autocomplete="off">
+  </label>
+  <label>Herkunft
+    <select name="origin" id="origin">
+      {% for k, v in origins.items() %}
+        <option value="{{ k }}" {% if item.origin == k %}selected{% endif %}>{{ v }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Anschaffung am
+    <input type="date" name="acquisition_date" value="{{ item.acquisition_date or '' }}">
+  </label>
+  <label>AK netto (€)
+    <input name="acquisition_value" value="{{ item.acquisition_value|euro }}" inputmode="decimal">
+  </label>
+  <label class="transfer">Übertragung am
+    <input type="date" name="transfer_date" value="{{ item.transfer_date or '' }}">
+  </label>
+  <label class="transfer">Zeitwert bei Übertragung (€)
+    <input name="transfer_value" value="{{ item.transfer_value|euro }}" inputmode="decimal">
+  </label>
+  <label>Beleg-ID
+    <input name="voucher_id" value="{{ item.voucher_id or '' }}" inputmode="numeric">
+  </label>
+  <label>AfA-ID
+    <input name="depreciation_id" value="{{ item.depreciation_id or '' }}" inputmode="numeric">
+  </label>
+  <label class="wide">Notiz
+    <textarea name="note" rows="3">{{ item.note or '' }}</textarea>
+  </label>
+</div>
+<datalist id="categories">{% for c in categories %}<option value="{{ c }}">{% endfor %}</datalist>
+<datalist id="locations">{% for l in locations %}<option value="{{ l }}">{% endfor %}</datalist>
+<script>
+  // Transfer fields only matter for items from private property or the sole proprietorship.
+  (function () {
+    const origin = document.getElementById("origin");
+    const toggle = () => document.querySelectorAll(".transfer").forEach(
+      el => el.hidden = origin.value === "purchase");
+    origin.addEventListener("change", toggle);
+    toggle();
+  })();
+</script>

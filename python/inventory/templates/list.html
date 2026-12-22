@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Liste{% endblock %}
+{% block content %}
+<h1>Bestand</h1>
+<form class="filters" method="get">
+  <input name="q" value="{{ args.q or '' }}" placeholder="Suche (Name, Seriennr., Standort …)">
+  <label>Nicht gesehen seit <input type="date" name="unseen" value="{{ args.unseen or '' }}"></label>
+  <label class="check"><input type="checkbox" name="all" value="1" {% if args.all %}checked{% endif %}> mit Abgängen</label>
+  <button>Filtern</button>
+  <a href="{{ url_for('item_list_csv', **args) }}">CSV</a>
+</form>
+<table class="items">
+  <thead>
+    <tr><th>Nr.</th><th>Bezeichnung</th><th>Kategorie</th><th>Standort</th><th>Herkunft</th>
+        <th class="num">AK netto</th><th class="num">Zeitwert</th><th>Gesehen</th><th>Status</th></tr>
+  </thead>
+  <tbody>
+    {% for i in items %}
+    <tr class="{{ i.status }}">
+      <td><a href="{{ url_for('item', inv_no=i.inv_no) }}">{{ i.inv_no }}</a></td>
+      <td>{{ i.name }}</td>
+      <td>{{ i.category or '' }}</td>
+      <td>{{ i.location or '' }}</td>
+      <td>{{ origins[i.origin] }}</td>
+      <td class="num">{{ i.acquisition_value|euro }}</td>
+      <td class="num">{{ i.transfer_value|euro }}</td>
+      <td>{{ i.last_seen|de_date }}</td>
+      <td>{{ status[i.status] }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="9" class="empty">Keine Einträge</td></tr>
+    {% endfor %}
+  </tbody>
+  <tfoot>
+    <tr><td colspan="5">{{ items|length }} Einträge · Summe AK der UG-Käufe</td>
+        <td class="num">{{ total|euro }}</td><td colspan="3"></td></tr>
+  </tfoot>
+</table>
+{% endblock %}

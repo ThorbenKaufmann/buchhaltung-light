@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Scannen{% endblock %}
+{% block content %}
+<section class="scan">
+  <form method="post" action="{{ url_for('scan_code') }}">
+    <label for="code">Etikett scannen oder Nummer eingeben</label>
+    <input id="code" name="code" class="big" autofocus autocomplete="off"
+           placeholder="INV0001">
+  </form>
+
+  <form method="post" action="{{ url_for('scan_code') }}" class="mode">
+    <input type="hidden" name="seen_mode" value="{{ '0' if seen_mode else '1' }}">
+    {% if seen_mode %}
+      <span class="badge on">Inventurmodus an</span>
+      Jeder Scan setzt „zuletzt gesehen“ auf heute, ohne das Gerät zu öffnen.
+      <button>Beenden</button>
+    {% else %}
+      <button>Inventurmodus starten</button>
+      <span class="hint">Scans markieren dann nur „gesehen“.</span>
+    {% endif %}
+  </form>
+
+  {% if seen_mode and seen %}
+  <h3>Heute gesehen ({{ seen|length }})</h3>
+  <ul class="seen">
+    {% for n in seen %}<li><a href="{{ url_for('item', inv_no=n) }}">{{ n }}</a></li>{% endfor %}
+  </ul>
+  <p><a href="{{ url_for('item_list', unseen=today_iso) }}">Noch nicht gesehene anzeigen</a></p>
+  {% endif %}
+</section>
+{% endblock %}

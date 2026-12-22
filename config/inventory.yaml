@@ -1,0 +1,15 @@
+# Inventory labels on the Zebra ZD421 (300 dpi).
+printer: zebra.itc-embedded.de
+port: 9100
+dpi: 300
+
+# Thermal transfer labels 52 x 25 mm (width across the roll x feed length).
+label_width_mm: 52
+label_height_mm: 25
+
+# T = thermal transfer (ribbon), D = direct thermal. Override with --media D
+# for test prints on the direct thermal roll.
+media: T
+
+# Header line on every label.
+owner: ITC Embedded UG

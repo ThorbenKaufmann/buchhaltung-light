@@ -14,3 +14,4 @@ six==1.17.0
 tzdata==2025.2
 jinja2
 factur-x==4.3
+Flask==3.1.3

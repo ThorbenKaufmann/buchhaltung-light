@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}{{ item.inv_no }}{% endblock %}
+{% block content %}
+<div class="head">
+  <div>
+    <h1>{{ item.inv_no }} <span class="sub">{{ item.name }}</span></h1>
+    <p class="meta">
+      <span class="badge {{ item.status }}">{{ status[item.status] }}</span>
+      {{ origins[item.origin] }}
+      {% if item.last_seen %} · gesehen {{ item.last_seen|de_date }}{% endif %}
+      {% if item.label_printed_at %} · Etikett {{ item.label_printed_at|de_time }}{% else %} · noch kein Etikett gedruckt{% endif %}
+    </p>
+    {% if voucher %}
+    <p class="meta">Beleg {{ voucher.id }}: {{ voucher.voucher_number }} vom {{ voucher.voucher_date|de_date }},
+      {{ voucher.partner_name }} ({{ voucher.status }})</p>
+    {% endif %}
+    {% if item.status == 'disposed' %}
+    <p class="meta">Abgang am {{ item.disposal_date|de_date }}: {{ item.disposal_reason }}</p>
+    {% endif %}
+  </div>
+  <form method="post" action="{{ url_for('item_print', inv_no=item.inv_no) }}">
+    <button class="primary">Etikett drucken</button>
+  </form>
+</div>
+
+<form method="post" action="{{ url_for('item_edit', inv_no=item.inv_no) }}" class="card">
+  <h2>Bearbeiten</h2>
+  {% include "_form.html" %}
+  <div class="actions">
+    <input name="reason" placeholder="Änderungsgrund (optional)" class="reason">
+    <button class="primary">Speichern</button>
+  </div>
+</form>
+
+{% if item.status == 'active' %}
+<div class="danger-zone">
+  <form method="post" action="{{ url_for('item_dispose', inv_no=item.inv_no) }}" class="card">
+    <h2>Abgang buchen</h2>
+    <p class="hint">Verkauft, verschrottet, privat entnommen … Der Eintrag bleibt erhalten.</p>
+    <div class="row">
+      <input type="date" name="disposal_date" value="{{ today.isoformat() }}">
+      <input name="disposal_reason" placeholder="Grund" required>
+      <button>Abgang buchen</button>
+    </div>
+  </form>
+  <form method="post" action="{{ url_for('item_delete', inv_no=item.inv_no) }}" class="card"
+        onsubmit="return confirm('{{ item.inv_no }} wirklich löschen?');">
+    <h2>Löschen</h2>
+    <p class="hint">Nur für Fehlerfassungen ohne Beleg/AfA. Die Nummer bleibt vergeben.</p>
+    <div class="row">
+      <input name="reason" placeholder="Grund" required>
+      <button class="danger">Löschen</button>
+    </div>
+  </form>
+</div>
+{% endif %}
+
+{% if history %}
+<details class="card">
+  <summary>Änderungsverlauf ({{ history|length }})</summary>
+  <table class="history">
+    {% for h in history %}
+    <tr>
+      <td>{{ h.changed_at|de_time }}</td>
+      <td>{{ h.action }}</td>
+      <td>{{ h.field or '' }}</td>
+      <td>{{ h.old_value or '' }}{% if h.field %} → {% endif %}{{ h.new_value or '' }}</td>
+      <td>{{ h.reason or '' }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</details>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Inventar{% endblock %} · ITC Embedded</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header>
+  <nav>
+    <a href="{{ url_for('scan') }}" class="brand">Inventar</a>
+    <a href="{{ url_for('scan') }}" {% if request.endpoint == 'scan' %}class="active"{% endif %}>Scannen</a>
+    <a href="{{ url_for('new') }}" {% if request.endpoint == 'new' %}class="active"{% endif %}>Neu</a>
+    <a href="{{ url_for('item_list') }}" {% if request.endpoint == 'item_list' %}class="active"{% endif %}>Liste</a>
+    <a href="{{ url_for('series') }}" {% if request.endpoint == 'series' %}class="active"{% endif %}>Serie</a>
+  </nav>
+  {% if request.endpoint != 'scan' %}
+  <form class="quickscan" method="post" action="{{ url_for('scan_code') }}">
+    <input name="code" placeholder="INV scannen …" autocomplete="off"
+           {% if autofocus_scan %}autofocus{% endif %}>
+  </form>
+  {% endif %}
+</header>
+<main>
+  {% for cat, msg in get_flashed_messages(with_categories=true) %}
+    <div class="flash {{ cat }}">{{ msg }}</div>
+  {% endfor %}
+  {% block content %}{% endblock %}
+</main>
+</body>
+</html>

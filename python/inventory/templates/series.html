@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Serie{% endblock %}
+{% block content %}
+<h1>Etiketten vorab drucken</h1>
+<p class="hint">Vergibt die nächsten Nummern und druckt leere Etiketten (ohne Bezeichnung).
+  Später beim Scannen eines solchen Etiketts öffnet sich die Neuanlage mit dieser Nummer.</p>
+<form method="post" class="row" onsubmit="return confirm('Nummern vergeben und drucken?');">
+  <input type="number" name="count" min="1" max="100" value="10">
+  <button class="primary">Vergeben und drucken</button>
+</form>
+{% endblock %}
