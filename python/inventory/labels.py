@@ -1,6 +1,6 @@
 """Inventory labels as ZPL for the Zebra ZD421 (300 dpi).
 
-Layout on a 52 x 25 mm label (614 x 295 dots):
+Layout on a 51 x 25 mm label (602 x 295 dots):
 
     ITC Embedded UG                  owner, small
     ||||||||||||||||||||||||||||     Code128 of the number, code set B

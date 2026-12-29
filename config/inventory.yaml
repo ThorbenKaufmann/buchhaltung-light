@@ -3,8 +3,9 @@ printer: zebra.itc-embedded.de
 port: 9100
 dpi: 300
 
-# Thermal transfer labels 52 x 25 mm (width across the roll x feed length).
-label_width_mm: 52
+# Thermal transfer labels 51 x 25 mm (width across the roll x feed length):
+# Zebra Z-Select 2000T, part no. 3007201-T, perforated.
+label_width_mm: 51
 label_height_mm: 25
 
 # T = thermal transfer (ribbon), D = direct thermal. Override with --media D
