@@ -7,7 +7,7 @@ written to audit_log with entity 'inventory_item'.
 import re
 import sys
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -228,8 +228,14 @@ def categories() -> list[str]:
         return [r["category"] for r in cur.fetchall()]
 
 
-def locations() -> list[str]:
+def locations(entered_since: datetime | None = None) -> list[str]:
+    """Locations in use; entered_since adds those entered since then, even if
+    no item is there any more (they would vanish when an item is moved)."""
     with _cursor() as cur:
-        cur.execute("SELECT DISTINCT location FROM inventory_items "
-                    "WHERE location IS NOT NULL ORDER BY 1")
+        cur.execute("""SELECT location FROM inventory_items WHERE location IS NOT NULL
+                       UNION
+                       SELECT new_value FROM audit_log
+                        WHERE entity = 'inventory_item' AND field = 'location'
+                          AND new_value IS NOT NULL AND changed_at >= %s
+                       ORDER BY 1""", (entered_since,))
         return [r["location"] for r in cur.fetchall()]
