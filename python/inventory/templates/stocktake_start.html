@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Inventur{% endblock %}
+{% block content %}
+<h1>Inventur</h1>
+<form method="post" action="{{ url_for('stocktake_start') }}" class="card">
+  <h2>Neue Inventur</h2>
+  <div class="grid">
+    <label>Name <input name="name" value="Inventur {{ key_date.year }}" required></label>
+    <label>Stichtag <input type="date" name="key_date" value="{{ key_date.isoformat() }}" required></label>
+  </div>
+  <div class="actions"><button class="primary">Inventur starten</button></div>
+</form>
+{% if finished %}
+<h2>Abgeschlossen</h2>
+<table>
+  <tr><th>Name</th><th>Stichtag</th><th>Abgeschlossen</th><th class="num">Positionen</th><th class="num">Fehlend</th></tr>
+  {% for s in finished %}
+  <tr>
+    <td><a href="{{ url_for('stocktake_result', stocktake_id=s.id) }}">{{ s.name }}</a></td>
+    <td>{{ s.key_date|de_date }}</td>
+    <td>{{ s.finished_at|de_time }}</td>
+    <td class="num">{{ s.total }}</td>
+    <td class="num">{{ s.missing }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% endif %}
+{% endblock %}

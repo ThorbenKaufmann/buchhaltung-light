@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Anmelden{% endblock %}
+{% block content %}
+<section class="scan">
+  <form method="post">
+    <label for="password">Passwort (steht im Terminal auf dem Laptop)</label>
+    <input id="password" name="password" type="password" class="big" autofocus
+           autocomplete="current-password">
+    <p><button class="primary">Anmelden</button></p>
+  </form>
+</section>
+{% endblock %}

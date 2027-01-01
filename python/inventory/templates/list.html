@@ -9,6 +9,7 @@
   <button>Filtern</button>
   <a href="{{ url_for('item_list_csv', **args) }}">CSV</a>
 </form>
+<div class="scroll">
 <table class="items">
   <thead>
     <tr><th>Nr.</th><th>Bezeichnung</th><th>Kategorie</th><th>Standort</th><th>Herkunft</th>
@@ -36,4 +37,5 @@
         <td class="num">{{ total|euro }}</td><td class="num">{{ total_transfer|euro }}</td><td colspan="2"></td></tr>
   </tfoot>
 </table>
+</div>
 {% endblock %}

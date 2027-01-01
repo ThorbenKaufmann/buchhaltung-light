@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}{{ st.name }}{% endblock %}
+{% block content %}
+<div class="stocktake">
+  <section>
+    <h1>{{ st.name }} <span class="sub">{{ done|length }} von {{ done|length + open|length }}</span></h1>
+    <form method="post" action="{{ url_for('scan_code') }}" class="row" data-scan>
+      <input type="hidden" name="stocktake" value="1">
+      <input name="code" placeholder="Scannen oder Nummer eingeben" autocomplete="off">
+      <button>Öffnen</button>
+    </form>
+
+    {% if item %}
+    <form method="post" action="{{ url_for('stocktake_confirm') }}" class="card confirm">
+      <input type="hidden" name="stocktake_id" value="{{ st.id }}">
+      <input type="hidden" name="inv_no" value="{{ item.inv_no }}">
+      <h2>{{ item.inv_no }} <span class="sub">{{ item.name }}</span></h2>
+      <p class="meta">{{ [item.manufacturer, item.model, item.category]|select|join(' · ') }}
+        <a href="{{ url_for('item', inv_no=item.inv_no) }}">Details</a></p>
+      {% if line %}<p class="meta"><span class="badge on">schon bestätigt</span> {{ line.recorded_at|de_time }}</p>{% endif %}
+
+      <label for="location">Standort</label>
+      <input id="location" name="location" value="{{ location }}" required
+             data-enter="off" autocomplete="off">
+      {% if locations %}
+      <div class="chips">
+        {% for l in locations %}<button type="button" data-fill="location">{{ l }}</button>{% endfor %}
+      </div>
+      {% endif %}
+
+      <label>Zustand</label>
+      <div class="choice">
+        {% for k, v in conditions.items() %}
+        <label><input type="radio" name="condition" value="{{ k }}"
+          {% if k == (line.condition if line else 'ok') %}checked{% endif %}><span>{{ v }}</span></label>
+        {% endfor %}
+      </div>
+
+      <label for="serial_no">Seriennummer</label>
+      <input id="serial_no" name="serial_no" value="{{ item.serial_no or '' }}"
+             data-enter="off" autocomplete="off">
+      <label for="note">Bemerkung zur Inventur</label>
+      <input id="note" name="note" value="{{ line.note or '' if line else '' }}"
+             data-enter="off" autocomplete="off">
+      <button class="primary big">Bestätigen</button>
+    </form>
+    {% else %}
+    <p class="card hint">Etikett scannen oder rechts eine Position antippen.</p>
+    {% endif %}
+  </section>
+
+  <aside>
+    <h2>Offen ({{ open|length }})</h2>
+    <ul class="positions">
+      {% for i in open %}
+      <li><a href="{{ url_for('stocktake_page', inv_no=i.inv_no) }}"
+             {% if item and i.inv_no == item.inv_no %}class="active"{% endif %}>
+        <b>{{ i.inv_no }}</b> {{ i.name }}</a></li>
+      {% else %}<li class="empty">Alles bestätigt</li>{% endfor %}
+    </ul>
+    <details>
+      <summary>Bestätigt ({{ done|length }})</summary>
+      <ul class="positions">
+        {% for l in done %}
+        <li><a href="{{ url_for('stocktake_page', inv_no=l.inv_no) }}"><b>{{ l.inv_no }}</b> {{ l.name }}
+          <span class="sub">{{ l.location }}{% if l.condition != 'ok' %} · {{ conditions[l.condition] }}{% endif %}</span></a></li>
+        {% endfor %}
+      </ul>
+    </details>
+    <form method="post" action="{{ url_for('stocktake_finish') }}"
+          onsubmit="return confirm('Inventur abschließen? {{ open|length }} offene Positionen werden als nicht gefunden festgehalten.');">
+      <input type="hidden" name="stocktake_id" value="{{ st.id }}">
+      <button>Inventur abschließen</button>
+    </form>
+  </aside>
+</div>
+{% endblock %}

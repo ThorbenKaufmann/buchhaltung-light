@@ -11,12 +11,13 @@
   <nav>
     <a href="{{ url_for('scan') }}" class="brand">Inventar</a>
     <a href="{{ url_for('scan') }}" {% if request.endpoint == 'scan' %}class="active"{% endif %}>Scannen</a>
+    <a href="{{ url_for('stocktake_page') }}" {% if request.endpoint in ('stocktake_page', 'stocktake_result') %}class="active"{% endif %}>Inventur</a>
     <a href="{{ url_for('new') }}" {% if request.endpoint == 'new' %}class="active"{% endif %}>Neu</a>
     <a href="{{ url_for('item_list') }}" {% if request.endpoint == 'item_list' %}class="active"{% endif %}>Liste</a>
     <a href="{{ url_for('series') }}" {% if request.endpoint == 'series' %}class="active"{% endif %}>Serie</a>
   </nav>
-  {% if request.endpoint != 'scan' %}
-  <form class="quickscan" method="post" action="{{ url_for('scan_code') }}">
+  {% if request.endpoint not in ('scan', 'stocktake_page', 'login') %}
+  <form class="quickscan" method="post" action="{{ url_for('scan_code') }}" data-scan>
     <input name="code" placeholder="INV scannen …" autocomplete="off"
            {% if autofocus_scan %}autofocus{% endif %}>
   </form>
@@ -28,5 +29,6 @@
   {% endfor %}
   {% block content %}{% endblock %}
 </main>
+<script src="{{ url_for('static', filename='scan.js') }}"></script>
 </body>
 </html>

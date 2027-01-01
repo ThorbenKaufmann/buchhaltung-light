@@ -135,27 +135,32 @@ def create(data: dict, inv_no: str | None = None) -> dict:
 def update(inv_no: str, data: dict, reason: str | None = None) -> dict:
     """Change fields; only real changes are written and audited."""
     with _cursor() as cur:
-        cur.execute("SELECT * FROM inventory_items WHERE inv_no = %s FOR UPDATE",
-                    (normalize(inv_no),))
-        item = cur.fetchone()
-        if not item:
-            raise InventoryError(f"{inv_no} nicht gefunden")
-        changes = {}
-        for k in FIELDS:
-            if k not in data:
-                continue
-            new = None if data[k] == "" else data[k]
-            if _text(new) != _text(item[k]):
-                changes[k] = new
-        if not changes:
-            return item
-        sets = ", ".join(f"{k} = %s" for k in changes)
-        cur.execute(f"UPDATE inventory_items SET {sets}, updated_at = NOW() "
-                    "WHERE id = %s RETURNING *", [*changes.values(), item["id"]])
-        updated = cur.fetchone()
-        for k, v in changes.items():
-            _audit(cur, item["id"], "update", k, item[k], v, reason)
-        return updated
+        return apply_update(cur, inv_no, data, reason)
+
+
+def apply_update(cur, inv_no: str, data: dict, reason: str | None = None) -> dict:
+    """update() within the caller's transaction."""
+    cur.execute("SELECT * FROM inventory_items WHERE inv_no = %s FOR UPDATE",
+                (normalize(inv_no),))
+    item = cur.fetchone()
+    if not item:
+        raise InventoryError(f"{inv_no} nicht gefunden")
+    changes = {}
+    for k in FIELDS:
+        if k not in data:
+            continue
+        new = None if data[k] == "" else data[k]
+        if _text(new) != _text(item[k]):
+            changes[k] = new
+    if not changes:
+        return item
+    sets = ", ".join(f"{k} = %s" for k in changes)
+    cur.execute(f"UPDATE inventory_items SET {sets}, updated_at = NOW() "
+                "WHERE id = %s RETURNING *", [*changes.values(), item["id"]])
+    updated = cur.fetchone()
+    for k, v in changes.items():
+        _audit(cur, item["id"], "update", k, item[k], v, reason)
+    return updated
 
 
 def dispose(inv_no: str, reason: str, on: date | None = None) -> dict:
@@ -186,14 +191,12 @@ def delete(inv_no: str, reason: str) -> None:
         if item["voucher_id"] or item["depreciation_id"]:
             raise InventoryError(f"{item['inv_no']} ist mit Beleg/AfA verknüpft – "
                                  "bitte als Abgang buchen statt löschen")
+        cur.execute("SELECT 1 FROM stocktake_lines WHERE item_id = %s LIMIT 1", (item["id"],))
+        if cur.fetchone():
+            raise InventoryError(f"{item['inv_no']} ist in einer Inventur erfasst – "
+                                 "bitte als Abgang buchen statt löschen")
         cur.execute("DELETE FROM inventory_items WHERE id = %s", (item["id"],))
         _audit(cur, item["id"], "delete", "inv_no", item["inv_no"], None, reason)
-
-
-def mark_seen(inv_no: str, on: date | None = None) -> None:
-    with _cursor() as cur:
-        cur.execute("UPDATE inventory_items SET last_seen = %s WHERE inv_no = %s",
-                    (on or date.today(), normalize(inv_no)))
 
 
 def mark_printed(inv_no: str) -> None:

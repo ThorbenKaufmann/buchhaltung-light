@@ -1,24 +1,30 @@
 #!/usr/bin/env python3
 """Web interface for the inventory list.
 
-The Zebra hand scanner works as a USB keyboard: it types the code and Enter
-into whichever field has the focus. Every page has a scan field in the header.
+The Zebra hand scanner works as a keyboard (USB or Bluetooth): it types the
+code and Enter. static/scan.js catches a scan wherever the focus is.
 
   Scannen  - read a code: known item -> its page; number from a printed series
-             -> new item under that number. In inventory mode every scan also
-             sets last_seen.
+             -> new item under that number.
+  Inventur - stocktake: scan an item, confirm location and condition; items
+             not confirmed are recorded as missing at the end.
   Neu      - create an item, print its label.
   Liste    - search, filter, CSV export.
   Serie    - reserve numbers and print blank labels in advance.
 
-Runs on localhost only:
-  venv/bin/python python/inventory/web.py [--port 5005]
+Runs on localhost only, or with --lan for a tablet in the local network. Then
+a password is required: INVENTORY_PASSWORD or a random one shown at the start.
+  venv/bin/python python/inventory/web.py [--port 5005] [--lan]
 """
 
 import argparse
 import csv
+import hmac
 import io
 import os
+import secrets
+import socket
+import time
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
@@ -28,11 +34,14 @@ from flask import (Flask, Response, flash, redirect, render_template, request,
                    session, url_for)
 
 import labels
+import stocktake
 import store
 from store import InventoryError
 
 app = Flask(__name__)
 app.secret_key = os.urandom(24)
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["PASSWORD"] = None  # set with --lan
 
 MONEY_FIELDS = ("acquisition_value", "transfer_value", "seller_book_value")
 DATE_FIELDS = ("acquisition_date", "transfer_date")
@@ -133,37 +142,116 @@ def db_error(e):
     return redirect(request.referrer or url_for("scan"))
 
 
+# --- login (only with --lan) ------------------------------------------------
+
+@app.before_request
+def require_login():
+    if (app.config["PASSWORD"] and not session.get("logged_in")
+            and request.endpoint not in ("login", "static")):
+        return redirect(url_for("login"))
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if request.method == "POST" and app.config["PASSWORD"]:
+        given = request.form.get("password", "").strip()
+        if hmac.compare_digest(given.encode(), app.config["PASSWORD"].encode()):
+            session["logged_in"] = True
+            return redirect(url_for("stocktake_page"))
+        time.sleep(1)  # slows down guessing
+        flash("Falsches Passwort", "error")
+    return render_template("login.html")
+
+
 # --- pages ------------------------------------------------------------------
 
 @app.route("/")
 def scan():
-    return render_template("scan.html", seen_mode=session.get("seen_mode", False),
-                           seen=session.get("seen", []), today_iso=date.today().isoformat())
+    return render_template("scan.html")
 
 
 @app.post("/scan")
 def scan_code():
-    if "seen_mode" in request.form:
-        session["seen_mode"] = request.form["seen_mode"] == "1"
-        if not session["seen_mode"]:
-            session["seen"] = []
+    in_stocktake = bool(request.form.get("stocktake"))
     code = request.form.get("code", "").strip()
     if not code:
-        return redirect(url_for("scan"))
+        return redirect(url_for("stocktake_page" if in_stocktake else "scan"))
     inv_no = store.normalize(code)
     item = store.get(inv_no)
     if item:
-        if session.get("seen_mode"):
-            store.mark_seen(inv_no)
-            seen = [inv_no] + [n for n in session.get("seen", []) if n != inv_no]
-            session["seen"] = seen[:50]
-            flash(f"{inv_no} als gesehen markiert", "ok")
-            return redirect(url_for("scan"))
+        if in_stocktake:
+            return redirect(url_for("stocktake_page", inv_no=inv_no))
         return redirect(url_for("item", inv_no=inv_no))
     if store.is_reserved(inv_no):
         flash(f"{inv_no} ist vergeben, aber noch nicht erfasst – jetzt anlegen", "info")
         return redirect(url_for("new", inv_no=inv_no))
     raise InventoryError(f"{inv_no} ist unbekannt und wurde nie vergeben")
+
+
+@app.route("/stocktake")
+def stocktake_page():
+    st = stocktake.current()
+    if not st:
+        return render_template("stocktake_start.html", finished=stocktake.finished(),
+                               key_date=date(date.today().year - 1, 12, 31))
+    done = stocktake.lines(st["id"])
+    it = line = None
+    if request.args.get("inv_no"):
+        try:
+            it = store.get(request.args["inv_no"])
+        except InventoryError:
+            pass
+        if not it:
+            flash("Position nicht gefunden", "error")
+        elif it["status"] != "active":
+            flash(f"{it['inv_no']} ist als Abgang gebucht", "error")
+            it = None
+    if it:
+        line = next((l for l in done if l["item_id"] == it["id"]), None)
+    return render_template(
+        "stocktake.html", st=st, item=it, line=line, done=done,
+        open=stocktake.open_items(st["id"]), conditions=stocktake.CONDITIONS,
+        locations=store.locations(),
+        location=(it["location"] or session.get("location", "")) if it else "")
+
+
+@app.post("/stocktake/start")
+def stocktake_start():
+    try:
+        key_date = date.fromisoformat(request.form.get("key_date", ""))
+    except ValueError:
+        raise InventoryError("Stichtag fehlt")
+    stocktake.start(request.form.get("name", ""), key_date)
+    return redirect(url_for("stocktake_page"))
+
+
+@app.post("/stocktake/confirm")
+def stocktake_confirm():
+    f = request.form
+    it = stocktake.confirm(int(f["stocktake_id"]), f["inv_no"], f.get("location", ""),
+                           f.get("condition", ""), f.get("serial_no"), f.get("note"))
+    session["location"] = it["location"]  # default for the next item
+    flash(f"{it['inv_no']} {it['name']} bestätigt: {it['location']}", "ok")
+    return redirect(url_for("stocktake_page"))
+
+
+@app.post("/stocktake/finish")
+def stocktake_finish():
+    stocktake_id = int(request.form["stocktake_id"])
+    missing = stocktake.finish(stocktake_id)
+    flash(f"Inventur abgeschlossen, {missing} Positionen nicht gefunden", "ok")
+    return redirect(url_for("stocktake_result", stocktake_id=stocktake_id))
+
+
+@app.route("/stocktake/<int:stocktake_id>")
+def stocktake_result(stocktake_id):
+    st = stocktake.get(stocktake_id)
+    if not st or not st["finished_at"]:
+        return redirect(url_for("stocktake_page"))
+    lines = sorted(stocktake.lines(stocktake_id), key=lambda l: l["inv_no"])
+    return render_template("stocktake_result.html", st=st, conditions=stocktake.CONDITIONS,
+                           found=[l for l in lines if l["found"]],
+                           missing=[l for l in lines if not l["found"]])
 
 
 @app.route("/item/<inv_no>")
@@ -300,12 +388,33 @@ def series():
     return render_template("series.html")
 
 
+def lan_address() -> str:
+    """Address of this machine in the local network (no packet is sent)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("192.0.2.1", 9))
+            return s.getsockname()[0]
+        except OSError:
+            return socket.gethostname()
+
+
 def main():
     ap = argparse.ArgumentParser(description="Inventar-Weboberfläche")
     ap.add_argument("--port", type=int, default=5005)
     ap.add_argument("--debug", action="store_true")
+    ap.add_argument("--lan", action="store_true",
+                    help="im lokalen Netz erreichbar, mit Passwort")
     args = ap.parse_args()
-    app.run(host="127.0.0.1", port=args.port, debug=args.debug)
+    host = "127.0.0.1"
+    if args.lan:
+        if args.debug:
+            ap.error("--debug und --lan schließen sich aus")
+        host = "0.0.0.0"
+        app.config["PASSWORD"] = (os.environ.get("INVENTORY_PASSWORD", "").strip()
+                                  or secrets.token_hex(4))
+        print(f"Tablet:   http://{lan_address()}:{args.port}/\n"
+              f"Passwort: {app.config['PASSWORD']}", flush=True)
+    app.run(host=host, port=args.port, debug=args.debug)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}{{ st.name }}{% endblock %}
+{% block content %}
+<h1>{{ st.name }} <span class="sub">Stichtag {{ st.key_date|de_date }}</span></h1>
+<p class="meta">Begonnen {{ st.started_at|de_time }}, abgeschlossen {{ st.finished_at|de_time }}</p>
+{% for title, rows in [('Nicht gefunden', missing), ('Gefunden', found)] %}
+<h2>{{ title }} ({{ rows|length }})</h2>
+<div class="scroll">
+<table>
+  <tr><th>Nr.</th><th>Bezeichnung</th><th>Seriennummer</th><th>Standort</th><th>Zustand</th><th>Bemerkung</th><th>Erfasst</th></tr>
+  {% for l in rows %}
+  <tr>
+    <td><a href="{{ url_for('item', inv_no=l.inv_no) }}">{{ l.inv_no }}</a></td>
+    <td>{{ l.name }}</td>
+    <td>{{ l.serial_no or '' }}</td>
+    <td>{{ l.location or '' }}</td>
+    <td>{{ conditions.get(l.condition, '') }}</td>
+    <td>{{ l.note or '' }}</td>
+    <td>{{ l.recorded_at|de_time if l.found else '' }}</td>
+  </tr>
+  {% endfor %}
+</table>
+</div>
+{% endfor %}
+{% endblock %}
