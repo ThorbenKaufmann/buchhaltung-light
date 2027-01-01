@@ -14,3 +14,14 @@ media: T
 
 # Header line on every label.
 owner: ITC Embedded UG
+
+# Rooms offered as locations; read on every page load, no restart needed.
+# Other locations can still be typed in.
+locations:
+  - Office
+  - Küche
+  - Anschlussraum (Keller)
+  - Workshop (Keller)
+  - Serverraum
+  - Garage
+  - Aussenlager

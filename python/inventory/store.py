@@ -7,11 +7,12 @@ written to audit_log with entity 'inventory_item'.
 import re
 import sys
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from db import get_connection  # noqa: E402
+from labels import load_config  # noqa: E402
 
 INV_RE = re.compile(r"^INV\d{4}$")
 
@@ -228,14 +229,10 @@ def categories() -> list[str]:
         return [r["category"] for r in cur.fetchall()]
 
 
-def locations(entered_since: datetime | None = None) -> list[str]:
-    """Locations in use; entered_since adds those entered since then, even if
-    no item is there any more (they would vanish when an item is moved)."""
+def locations() -> list[str]:
+    """Rooms from config/inventory.yaml, then other locations in use."""
+    rooms = load_config().get("locations") or []
     with _cursor() as cur:
-        cur.execute("""SELECT location FROM inventory_items WHERE location IS NOT NULL
-                       UNION
-                       SELECT new_value FROM audit_log
-                        WHERE entity = 'inventory_item' AND field = 'location'
-                          AND new_value IS NOT NULL AND changed_at >= %s
-                       ORDER BY 1""", (entered_since,))
-        return [r["location"] for r in cur.fetchall()]
+        cur.execute("SELECT DISTINCT location FROM inventory_items "
+                    "WHERE location IS NOT NULL ORDER BY 1")
+        return rooms + [r["location"] for r in cur.fetchall() if r["location"] not in rooms]

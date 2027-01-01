@@ -211,7 +211,7 @@ def stocktake_page():
     return render_template(
         "stocktake.html", st=st, item=it, line=line, done=done,
         open=stocktake.open_items(st["id"]), conditions=stocktake.CONDITIONS,
-        locations=store.locations(st["started_at"]),
+        locations=store.locations(),
         location=(it["location"] or session.get("location", "")) if it else "")
 
 
